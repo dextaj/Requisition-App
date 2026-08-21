@@ -1,13 +1,6 @@
 __pycache__/
-*.py[cod]
-.venv/
-venv/
+*.pyc
 .env
-*.env
-secrets.json
-*.log
-CTC_Attachments/
-*.pdf
-.vs/
-desktop.ini
-Thumbs.db
+venv/
+.venv/
+*.pyw~

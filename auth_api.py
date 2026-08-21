@@ -192,12 +192,28 @@ def list_requisitions(scope: str = "mine", user_id: int = Depends(current_user_i
         cur = conn.cursor()
         name = _caller_name(cur, user_id)
         view_all = scope == "all" and _in_any_group(cur, user_id, VIEW_ALL_GROUPS)
+
+        # Departments this user is an HOD for (groups with a Department set)
+        cur.execute(
+            "SELECT DISTINCT g.Department FROM Administration.Groups g "
+            "JOIN Administration.UserGroups ug ON ug.GroupID = g.GroupID "
+            "WHERE ug.UserID = ? AND g.Department IS NOT NULL AND g.Department <> ''",
+            (user_id,))
+        hod_depts = [r[0] for r in cur.fetchall()]
+
         if view_all:
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE")
+        elif scope == "all" and hod_depts:
+            placeholders = ",".join("?" for _ in hod_depts)
+            cur.execute(
+                f"SELECT * FROM REQUISITION.REQUISITION_TABLE "
+                f"WHERE Department IN ({placeholders})",
+                tuple(hod_depts))
         else:
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Assign_To = ?",
                         (name,))
         return [list(r) for r in cur.fetchall()]
+        
        
 @app.get("/requisitions/summary")
 def summary(user_id: int = Depends(current_user_id)):
@@ -421,27 +437,41 @@ def ensure_core_groups(_: int = Depends(require_admin)):
 def fetch_groups(_: int = Depends(require_admin)):
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT g.GroupID, g.GroupName, COUNT(ug.UserID) "
+        cur.execute("SELECT g.GroupID, g.GroupName, COUNT(ug.UserID), g.Department "
                     "FROM Administration.Groups g "
                     "LEFT JOIN Administration.UserGroups ug ON ug.GroupID = g.GroupID "
-                    "GROUP BY g.GroupID, g.GroupName ORDER BY g.GroupName")
+                    "GROUP BY g.GroupID, g.GroupName, g.Department ORDER BY g.GroupName")
         return [list(r) for r in cur.fetchall()]
 
 
 class GroupIn(BaseModel):
     name: str
+    department: str | None = None
 
 
 @app.post("/groups")
 def create_group(body: GroupIn, _: int = Depends(require_admin)):
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("INSERT INTO Administration.Groups (GroupName) VALUES (?)",
-                    (body.name,))
+        cur.execute("INSERT INTO Administration.Groups (GroupName, Department) VALUES (?, ?)",
+                    (body.name, body.department or None))
         conn.commit()
     return {"ok": True}
 
+class GroupDeptIn(BaseModel):
+    department: str | None = None
 
+@app.put("/groups/{group_id}/department")
+def set_group_department(group_id: int, body: GroupDeptIn, _: int = Depends(require_admin)):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("UPDATE Administration.Groups SET Department = ? WHERE GroupID = ?",
+                    (body.department or None, group_id))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Group not found")
+        conn.commit()
+    return {"ok": True}
+    
 @app.get("/groups/{group_id}/members")
 def group_member_ids(group_id: int, _: int = Depends(require_admin)):
     with get_connection() as conn:
