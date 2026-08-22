@@ -170,6 +170,13 @@
   <div class="overlay" id="grpOverlay">
     <div class="modal">
       <h3 id="grpTitle">Group</h3>
+      <div style="padding:12px 20px 0;">
+        <label style="font-size:13px;color:#555;font-weight:bold;display:block;margin-bottom:6px;">
+          Department (for HOD groups)</label>
+        <select id="grpDept" style="width:100%;padding:8px;border:1px solid #D8D0C8;border-radius:4px;">
+          <option value="">— None —</option>
+        </select>
+      </div>
       <div class="shuttle">
         <div>
           <div class="col-title">Available users</div>
@@ -273,7 +280,7 @@
         const groups = await api("/groups") || [];
         if (!groups.length) { el.innerHTML = '<div class="empty">No groups defined.</div>'; return; }
         el.innerHTML = groups.map(g => `
-          <div class="group-row" onclick="openGroup(${g[0]}, ${JSON.stringify(g[1]).replace(/"/g,'&quot;')})">
+                    <div class="group-row" onclick="openGroup(${g[0]}, ${JSON.stringify(g[1]).replace(/"/g,'&quot;')}, ${JSON.stringify(g[3]||"").replace(/"/g,'&quot;')})">
             <span>${esc(g[1])}</span>
             <span class="count">${g[2]} member${g[2] == 1 ? '' : 's'}</span>
           </div>`).join("");
@@ -299,10 +306,25 @@
 
     function userLabel(u) { return `${u[2]}, ${u[1]} (${u[3]})`; }
 
-    async function openGroup(id, name) {
+    let deptListCache = null;
+    async function loadDeptOptions(selected) {
+      const sel = document.getElementById("grpDept");
+      if (!deptListCache) {
+        try {
+          const lists = await api("/lists");
+          deptListCache = (lists && lists.department) || [];
+        } catch { deptListCache = []; }
+      }
+      sel.innerHTML = '<option value="">— None —</option>' +
+        deptListCache.map(d =>
+          `<option value="${esc(d)}"${d === selected ? " selected" : ""}>${esc(d)}</option>`).join("");
+    }
+
+    async function openGroup(id, name, dept) {
       grpId = id;
       document.getElementById("grpTitle").textContent = "Group — " + name;
       document.getElementById("grpStatus").textContent = "";
+      await loadDeptOptions(dept || "");
       // ensure we have the user list
       if (!allUsers.length) { try { allUsers = await api("/users") || []; } catch {} }
       let memberIds = [];
@@ -354,9 +376,13 @@
       const add = [...currentIds].filter(id => !originalMembers.has(id));
       const remove = [...originalMembers].filter(id => !currentIds.has(id));
       document.getElementById("grpStatus").textContent = "Saving…";
+      const dept = document.getElementById("grpDept").value;
       try {
         await api(`/groups/${grpId}/members`, {
           method: "PUT", body: JSON.stringify({ add, remove })
+        });
+        await api(`/groups/${grpId}/department`, {
+          method: "PUT", body: JSON.stringify({ department: dept || null })
         });
         closeGroup();
         await loadGroups();
@@ -364,6 +390,26 @@
         document.getElementById("grpStatus").textContent = "Save failed: " + err.message;
       }
     }
+
+    let deptListCache = null;
+    async function loadDeptOptions(selected) {
+      const sel = document.getElementById("grpDept");
+      if (!deptListCache) {
+        try {
+          const rows = await api("/keywords/Department");  // [[Id, name, isActive], ...]
+          deptListCache = (rows || []).map(r => r[1]);
+        } catch { deptListCache = []; }
+      }
+      sel.innerHTML = '<option value="">— None —</option>' +
+        deptListCache.map(d =>
+          `<option value="${esc(d)}"${d === selected ? " selected" : ""}>${esc(d)}</option>`).join("");
+    }
+
+    async function openGroup(id, name, dept) {
+      grpId = id;
+      document.getElementById("grpTitle").textContent = "Group — " + name;
+      document.getElementById("grpStatus").textContent = "";
+      await loadDeptOptions(dept || "");
 
     // close modal on backdrop click
     document.getElementById("grpOverlay").addEventListener("click", (e) => {
