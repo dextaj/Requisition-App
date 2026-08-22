@@ -389,27 +389,7 @@
       } catch (err) {
         document.getElementById("grpStatus").textContent = "Save failed: " + err.message;
       }
-    }
-
-    let deptListCache = null;
-    async function loadDeptOptions(selected) {
-      const sel = document.getElementById("grpDept");
-      if (!deptListCache) {
-        try {
-          const rows = await api("/keywords/Department");  // [[Id, name, isActive], ...]
-          deptListCache = (rows || []).map(r => r[1]);
-        } catch { deptListCache = []; }
-      }
-      sel.innerHTML = '<option value="">— None —</option>' +
-        deptListCache.map(d =>
-          `<option value="${esc(d)}"${d === selected ? " selected" : ""}>${esc(d)}</option>`).join("");
-    }
-
-    async function openGroup(id, name, dept) {
-      grpId = id;
-      document.getElementById("grpTitle").textContent = "Group — " + name;
-      document.getElementById("grpStatus").textContent = "";
-      await loadDeptOptions(dept || "");
+    }    
 
     // close modal on backdrop click
     document.getElementById("grpOverlay").addEventListener("click", (e) => {
