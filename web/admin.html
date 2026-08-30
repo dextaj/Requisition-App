@@ -173,7 +173,14 @@
       <div style="padding:12px 20px 0;">
         <label style="font-size:13px;color:#555;font-weight:bold;display:block;margin-bottom:6px;">
           Department (for HOD groups)</label>
-        <select id="grpDept" style="width:100%;padding:8px;border:1px solid #D8D0C8;border-radius:4px;">
+        <select id="grpDept" onchange="onDeptChange()" style="width:100%;padding:8px;border:1px solid #D8D0C8;border-radius:4px;">
+          <option value="">— None —</option>
+        </select>
+      </div>
+      <div id="subDeptWrap" style="padding:8px 20px 0;display:none;">
+        <label style="font-size:13px;color:#555;font-weight:bold;display:block;margin-bottom:6px;">
+          Sub-department (Academic)</label>
+        <select id="grpSubDept" style="width:100%;padding:8px;border:1px solid #D8D0C8;border-radius:4px;">
           <option value="">— None —</option>
         </select>
       </div>
@@ -280,7 +287,7 @@
         const groups = await api("/groups") || [];
         if (!groups.length) { el.innerHTML = '<div class="empty">No groups defined.</div>'; return; }
         el.innerHTML = groups.map(g => `
-                    <div class="group-row" onclick="openGroup(${g[0]}, ${JSON.stringify(g[1]).replace(/"/g,'&quot;')}, ${JSON.stringify(g[3]||"").replace(/"/g,'&quot;')})">
+                    <div class="group-row" onclick="openGroup(${g[0]}, ${JSON.stringify(g[1]).replace(/"/g,'&quot;')}, ${JSON.stringify(g[3]||"").replace(/"/g,'&quot;')}, ${JSON.stringify(g[4]||"").replace(/"/g,'&quot;')})">
             <span>${esc(g[1])}</span>
             <span class="count">${g[2]} member${g[2] == 1 ? '' : 's'}</span>
           </div>`).join("");
@@ -320,11 +327,42 @@
           `<option value="${esc(d)}"${d === selected ? " selected" : ""}>${esc(d)}</option>`).join("");
     }
 
-    async function openGroup(id, name, dept) {
+    let acadListCache = null;
+    async function loadSubDeptOptions(selected) {
+      const sel = document.getElementById("grpSubDept");
+      if (!acadListCache) {
+        try {
+          const rows = await api("/keywords/Academic");
+          acadListCache = (rows || []).map(r => r[1]);
+        } catch { acadListCache = []; }
+      }
+      sel.innerHTML = '<option value="">— None —</option>' +
+        acadListCache.map(d =>
+          `<option value="${esc(d)}"${d === selected ? " selected" : ""}>${esc(d)}</option>`).join("");
+    }
+    async function onDeptChange() {
+      const dept = document.getElementById("grpDept").value;
+      const wrap = document.getElementById("subDeptWrap");
+      if (dept === "Academic") {
+        await loadSubDeptOptions(document.getElementById("grpSubDept").value || "");
+        wrap.style.display = "";
+      } else {
+        wrap.style.display = "none";
+        document.getElementById("grpSubDept").value = "";
+      }
+    }
+
+        async function openGroup(id, name, dept, sub) {
       grpId = id;
       document.getElementById("grpTitle").textContent = "Group — " + name;
       document.getElementById("grpStatus").textContent = "";
       await loadDeptOptions(dept || "");
+      if ((dept || "") === "Academic") {
+        await loadSubDeptOptions(sub || "");
+        document.getElementById("subDeptWrap").style.display = "";
+      } else {
+        document.getElementById("subDeptWrap").style.display = "none";
+      }
       // ensure we have the user list
       if (!allUsers.length) { try { allUsers = await api("/users") || []; } catch {} }
       let memberIds = [];
@@ -377,12 +415,16 @@
       const remove = [...originalMembers].filter(id => !currentIds.has(id));
       document.getElementById("grpStatus").textContent = "Saving…";
       const dept = document.getElementById("grpDept").value;
+      const subDept = document.getElementById("grpSubDept").value;
       try {
         await api(`/groups/${grpId}/members`, {
           method: "PUT", body: JSON.stringify({ add, remove })
         });
         await api(`/groups/${grpId}/department`, {
-          method: "PUT", body: JSON.stringify({ department: dept || null })
+          method: "PUT", body: JSON.stringify({
+            department: dept || null,
+            sub_department: (dept === "Academic" ? (subDept || null) : null)
+          })
         });
         closeGroup();
         await loadGroups();

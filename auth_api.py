@@ -193,22 +193,31 @@ def list_requisitions(scope: str = "mine", user_id: int = Depends(current_user_i
         name = _caller_name(cur, user_id)
         view_all = scope == "all" and _in_any_group(cur, user_id, VIEW_ALL_GROUPS)
 
-        # Departments this user is an HOD for (groups with a Department set)
+        # (Department, SubDepartment) pairs this user is an HOD for.
         cur.execute(
-            "SELECT DISTINCT g.Department FROM Administration.Groups g "
+            "SELECT DISTINCT g.Department, g.SubDepartment FROM Administration.Groups g "
             "JOIN Administration.UserGroups ug ON ug.GroupID = g.GroupID "
             "WHERE ug.UserID = ? AND g.Department IS NOT NULL AND g.Department <> ''",
             (user_id,))
-        hod_depts = [r[0] for r in cur.fetchall()]
+        hod_pairs = cur.fetchall()   # rows of (Department, SubDepartment)
 
         if view_all:
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE")
-        elif scope == "all" and hod_depts:
-            placeholders = ",".join("?" for _ in hod_depts)
+        elif scope == "all" and hod_pairs:
+            # Build an OR of conditions: main-dept HODs match Department;
+            # sub-dept HODs additionally match the Academic (sub) field.
+            clauses, params = [], []
+            for dept, sub in hod_pairs:
+                if sub:
+                    clauses.append("(Department = ? AND Academic = ?)")
+                    params.extend([dept, sub])
+                else:
+                    clauses.append("(Department = ?)")
+                    params.append(dept)
+            where = " OR ".join(clauses)
             cur.execute(
-                f"SELECT * FROM REQUISITION.REQUISITION_TABLE "
-                f"WHERE Department IN ({placeholders})",
-                tuple(hod_depts))
+                f"SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE {where}",
+                tuple(params))
         elif scope == "submitted":
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Created_By = ?",
                         (name,))
@@ -442,10 +451,10 @@ def ensure_core_groups(_: int = Depends(require_admin)):
 def fetch_groups(_: int = Depends(require_admin)):
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT g.GroupID, g.GroupName, COUNT(ug.UserID), g.Department "
+        cur.execute("SELECT g.GroupID, g.GroupName, COUNT(ug.UserID), g.Department, g.SubDepartment "
                     "FROM Administration.Groups g "
                     "LEFT JOIN Administration.UserGroups ug ON ug.GroupID = g.GroupID "
-                    "GROUP BY g.GroupID, g.GroupName, g.Department ORDER BY g.GroupName")
+                    "GROUP BY g.GroupID, g.GroupName, g.Department, g.SubDepartment ORDER BY g.GroupName")
         return [list(r) for r in cur.fetchall()]
 
 
@@ -465,13 +474,14 @@ def create_group(body: GroupIn, _: int = Depends(require_admin)):
 
 class GroupDeptIn(BaseModel):
     department: str | None = None
+    sub_department: str | None = None
 
 @app.put("/groups/{group_id}/department")
 def set_group_department(group_id: int, body: GroupDeptIn, _: int = Depends(require_admin)):
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("UPDATE Administration.Groups SET Department = ? WHERE GroupID = ?",
-                    (body.department or None, group_id))
+        cur.execute("UPDATE Administration.Groups SET Department = ?, SubDepartment = ? WHERE GroupID = ?",
+                    (body.department or None, body.sub_department or None, group_id))
         if cur.rowcount == 0:
             raise HTTPException(404, "Group not found")
         conn.commit()
