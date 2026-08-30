@@ -57,6 +57,9 @@
     <button id="fltHousehold" onclick="setDept('household')">Household</button>
     <button id="fltIT" onclick="setDept('it')">IT</button>
     <button id="fltMaintenance" onclick="setDept('maintenance')">Maintenance</button>
+    <button id="fltMaintenance" onclick="setDept('maintenance')">Maintenance</button>
+    <button id="markProcessedBtn" onclick="markProcessed()"
+            style="display:none;background:#16794C;color:#fff;margin-left:auto">Mark Processed</button>
   </div>
 
   <table>
@@ -139,16 +142,24 @@
       });
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
+      const inDept = deptRows !== null && deptFilter;
       for (const r of rows) {
         const tr = document.createElement("tr");
         tr.style.cursor = "pointer";
         tr.onclick = () => { window.location.href = `form.html?doc=${encodeURIComponent(r[2])}`; };
-        tr.innerHTML = `
+        const checkCell = inDept
+          ? `<td style="text-align:center"><input type="checkbox" class="procChk"
+               value="${esc(r[2])}" onclick="event.stopPropagation()"></td>`
+          : "";
+        tr.innerHTML = checkCell + `
           <td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td>
           <td>${esc(r[6])}</td><td>${esc(r[15])}</td>
           <td><span class="phase" style="${phaseColor(r[10])}">${esc(r[10])}</span></td>`;
         tbody.appendChild(tr);
       }
+      const mp = document.getElementById("markProcessedBtn");
+      if (mp) mp.style.display = inDept && rows.length ? "" : "none";
+    }
     }
 
     function esc(s) {
