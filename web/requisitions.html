@@ -42,7 +42,9 @@
   <div class="bar">
     <button onclick="location.href='form.html?new=1'"
             style="background:#16A34A;color:#fff">+ New Requisition</button>
-    <button id="btnMine" class="active" onclick="setScope('mine')">Mine</button>
+    <button id="btnMine" class="active" onclick="setScope('mine')">Assigned to me</button>
+    <button id="btnSubmitted" onclick="setScope('submitted')">Submitted by me</button>
+    <button id="btnAll" onclick="setScope('all')" style="display:none">All</button>
     <button id="btnAll" onclick="setScope('all')" style="display:none">All</button>
     <button id="btnUsers" onclick="location.href='admin.html'"
             style="display:none;background:#1A2B4A;color:#fff">Admin</button>
@@ -170,6 +172,8 @@
     function setScope(s) {
       scope = s;
       document.getElementById("btnMine").classList.toggle("active", s === "mine");
+      const sub = document.getElementById("btnSubmitted");
+      if (sub) sub.classList.toggle("active", s === "submitted");
       document.getElementById("btnAll").classList.toggle("active", s === "all");
       load();
     }

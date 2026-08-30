@@ -209,6 +209,9 @@ def list_requisitions(scope: str = "mine", user_id: int = Depends(current_user_i
                 f"SELECT * FROM REQUISITION.REQUISITION_TABLE "
                 f"WHERE Department IN ({placeholders})",
                 tuple(hod_depts))
+        elif scope == "submitted":
+            cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Created_By = ?",
+                        (name,))
         else:
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Assign_To = ?",
                         (name,))
