@@ -148,8 +148,8 @@
     function render() {
       const q = document.getElementById("search").value.toLowerCase();
       const source = deptRows !== null ? deptRows : allRows;
-      const dFrom = (scope === "all" && document.getElementById("dateFrom")) ? document.getElementById("dateFrom").value : "";
-      const dTo   = (scope === "all" && document.getElementById("dateTo"))   ? document.getElementById("dateTo").value   : "";
+      const dFrom = (scope === "completed" && document.getElementById("dateFrom")) ? document.getElementById("dateFrom").value : "";
+      const dTo   = (scope === "completed" && document.getElementById("dateTo"))   ? document.getElementById("dateTo").value   : "";
       let rows = source.filter(r => {
         const matchesSearch = !q ||
           [2,3,4,6,15,10].some(i => String(r[i] || "").toLowerCase().includes(q));
