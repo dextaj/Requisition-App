@@ -212,6 +212,8 @@ def list_requisitions(scope: str = "mine", user_id: int = Depends(current_user_i
         elif scope == "submitted":
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Created_By = ?",
                         (name,))
+        elif scope == "completed":
+            cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Phase = 'Completed'")
         else:
             cur.execute("SELECT * FROM REQUISITION.REQUISITION_TABLE WHERE Assign_To = ?",
                         (name,))

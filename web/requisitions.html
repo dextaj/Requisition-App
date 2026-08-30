@@ -46,6 +46,7 @@
     <button id="btnMine" class="active" onclick="setScope('mine')">Assigned to me</button>
     <button id="btnSubmitted" onclick="setScope('submitted')">Submitted by me</button>    
     <button id="btnAll" onclick="setScope('all')" style="display:none">All</button>
+    <button id="btnCompleted" onclick="setScope('completed')" style="display:none">Completed</button>
     <button id="btnUsers" onclick="location.href='admin.html'"
             style="display:none;background:#1A2B4A;color:#fff">Admin</button>
     <div class="spacer"></div>
@@ -124,6 +125,7 @@
         document.getElementById("btnAll").style.display = "";
         if (localStorage.getItem("ctc_admin") === "1") {
           document.getElementById("btnUsers").style.display = "";
+          document.getElementById("btnCompleted").style.display = "";
         }
 
         allRows = await apiGet(`/requisitions?scope=${scope}`) || [];
@@ -146,7 +148,7 @@
     function render() {
       const q = document.getElementById("search").value.toLowerCase();
       const source = deptRows !== null ? deptRows : allRows;
-            const dFrom = (scope === "all" && document.getElementById("dateFrom")) ? document.getElementById("dateFrom").value : "";
+      const dFrom = (scope === "all" && document.getElementById("dateFrom")) ? document.getElementById("dateFrom").value : "";
       const dTo   = (scope === "all" && document.getElementById("dateTo"))   ? document.getElementById("dateTo").value   : "";
       let rows = source.filter(r => {
         const matchesSearch = !q ||
@@ -228,7 +230,10 @@
       if (sub) sub.classList.toggle("active", s === "submitted");
       document.getElementById("btnAll").classList.toggle("active", s === "all");
       const db = document.getElementById("dateBar");
-      if (db) db.style.display = (s === "all") ? "flex" : "none";
+      if (db) db.style.display = (s === "completed") ? "flex" : "none";
+      document.getElementById("btnAll").classList.toggle("active", s === "all");
+      const bc = document.getElementById("btnCompleted");
+      if (bc) bc.classList.toggle("active", s === "completed");
       load();
     }
 
