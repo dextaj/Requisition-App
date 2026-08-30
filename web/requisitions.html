@@ -52,7 +52,7 @@
   </div>
   <div class="bar" style="padding-top:0">
     <span style="font-size:12px;color:#78716C;font-weight:bold">Department:</span>
-    <button id="fltAll" class="active" onclick="setDept('')">All</button>
+    <button id="fltAll" class="active" onclick="setDept('')">Show All</button>
     <button id="fltKitchen" onclick="setDept('kitchen')">Kitchen</button>
     <button id="fltHousehold" onclick="setDept('household')">Household</button>
     <button id="fltIT" onclick="setDept('it')">IT</button>
@@ -188,6 +188,29 @@
         msg.textContent = "Error: " + err.message;
       }
     }
+    
+        async function markProcessed() {
+      const checked = [...document.querySelectorAll(".procChk:checked")].map(c => c.value);
+      if (!checked.length) { alert("Select at least one requisition to mark processed."); return; }
+      if (!confirm(`Mark ${checked.length} requisition(s) as processed for ${deptFilter}?`)) return;
+      const msg = document.getElementById("msg");
+      msg.textContent = "Updating…";
+      try {
+        const res = await fetch(`${API_BASE}/requisitions/mark-processed`, {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ department: deptFilter, doc_numbers: checked })
+        });
+        if (res.status === 401) { window.location.href = "login.html"; return; }
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        deptRows = await apiGet(`/requisitions/by-department/${deptFilter}`) || [];
+        msg.textContent = deptRows.length ? "" : "No completed requisitions for this department.";
+        render();
+      } catch (err) {
+        msg.textContent = "Error: " + err.message;
+      }
+    }
+
     function sortBy(col) {
       if (sortCol === col) sortAsc = !sortAsc; else { sortCol = col; sortAsc = true; }
       render();
