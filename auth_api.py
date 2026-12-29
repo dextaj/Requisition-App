@@ -92,6 +92,18 @@ def _in_any_group(cur, user_id, groups) -> bool:
     return cur.fetchone() is not None
 
 
+def _is_hod(cur, user_id) -> bool:
+    """True if the user belongs to any group that has a Department set,
+    i.e. they are the Head of Department for something. Matches the same
+    rule the requisition list uses to scope an HOD's visibility."""
+    cur.execute(
+        "SELECT 1 FROM Administration.Groups g "
+        "JOIN Administration.UserGroups ug ON ug.GroupID = g.GroupID "
+        "WHERE ug.UserID = ? AND g.Department IS NOT NULL AND g.Department <> ''",
+        (user_id,))
+    return cur.fetchone() is not None
+
+
 # ── Login ──────────────────────────────────────────────────────────────────
 class LoginRequest(BaseModel):
     username: str
@@ -184,6 +196,12 @@ def in_any_group(group: list[str] = Query(default=[]),
                  user_id: int = Depends(current_user_id)):
     with get_connection() as conn:
         return {"in_any": _in_any_group(conn.cursor(), user_id, group)}
+
+
+@app.get("/auth/is-hod")
+def is_hod(user_id: int = Depends(current_user_id)):
+    with get_connection() as conn:
+        return {"is_hod": _is_hod(conn.cursor(), user_id)}
 
 
 @app.get("/requisitions")
@@ -841,11 +859,22 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
         allowed = [natural_next]
         if current_phase == "VP Review":
             allowed.append("Completed")
+        # An HOD submitting their own Draft can skip HOD Review and send it
+        # straight to the VP phase (the phase just after HOD Review). They are
+        # the HOD, so there is no separate HOD approval step to wait on.
+        vp_skip_target = None
+        if (current_phase == "Draft" and idx + 2 < len(phases)
+                and _is_hod(cur, caller)):
+            vp_skip_target = phases[idx + 2]   # "VP Review" (or "VP Approval")
+            allowed.append(vp_skip_target)
         requested = (body.next_phase or "").strip()
-        next_phase = requested if requested in allowed else natural_next    
-        
-        
+        next_phase = requested if requested in allowed else natural_next
+
         approver_col = APPROVER_PHASE_COLUMN.get(current_phase)
+        # When an HOD skips straight to the VP, stamp them into the HOD
+        # approver slot so their name and signature still show in the HOD box.
+        if vp_skip_target and next_phase == vp_skip_target:
+            approver_col = "HOD_Approver_ID"
         extra = f",{approver_col}=?" if approver_col else ""
         extra_params = (caller,) if approver_col else ()
         final_assignee = "" if next_phase == "Completed" else body.assignee

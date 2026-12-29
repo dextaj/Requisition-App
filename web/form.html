@@ -95,6 +95,7 @@
     
     let loaded = {};      // the full requisition as loaded (all fields preserved)
     let lists = {};       // dropdown options
+    let isHodChecked = null;   // cached result of /auth/is-hod (null = not asked yet)
     let loadedItems = [];
     let loadedHistory = [];
     let loadedAttachments = [];
@@ -756,7 +757,17 @@
       }
       const naturalNext = phases[idx + 1];
       const vpChoice = (phase === "VP Review");
-      // Load users for the assignee dropdown (once)      
+
+      // An HOD submitting their own Draft can skip HOD Review and send it
+      // straight to the VP phase (the one just after HOD Review).
+      const vpSkipTarget = (phase === "Draft" && phases[idx + 2]) ? phases[idx + 2] : null;
+      if (vpSkipTarget && isHodChecked === null) {
+        const r = await api("/auth/is-hod");
+        isHodChecked = !!(r && r.is_hod);
+      }
+      const hodSkip = !!(vpSkipTarget && isHodChecked);
+
+      // Load users for the assignee dropdown (once)
       if (!userNames.length) {
         userNames = await api("/user-names") || [];
       }
@@ -767,6 +778,11 @@
         nextPhaseControl = `<select id="nextPhase" onchange="onNextPhaseChange()">
             <option value="${esc(naturalNext)}">${esc(naturalNext)}</option>
             <option value="Completed">Completed</option>
+          </select>`;
+      } else if (hodSkip) {
+        nextPhaseControl = `<select id="nextPhase" onchange="onNextPhaseChange()">
+            <option value="${esc(naturalNext)}">${esc(naturalNext)}</option>
+            <option value="${esc(vpSkipTarget)}">${esc(vpSkipTarget)} &mdash; skip HOD Review</option>
           </select>`;
       } else {
         nextPhaseControl = `<input id="nextPhase" value="${esc(naturalNext)}" readonly
