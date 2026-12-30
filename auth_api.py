@@ -679,6 +679,52 @@ def _req_sync_items(cur, doc, items):
                      d.Broiler, d.Layer, d.Pigs, d.Gen_Supply))
 
 
+# Phases at which an HOD or VP may adjust the items requested.
+REVIEW_PHASES = ("HOD Review", "VP Review", "VP Approval")
+
+
+def _norm_item(row):
+    """Normalize an item (DB row or ReqItem) to a comparable tuple so saved
+    and incoming items can be diffed regardless of None/bit/str quirks."""
+    if isinstance(row, (tuple, list)):
+        name, stock, qty, comm, br, la, pg, gs = row
+    else:
+        name, stock, qty, comm = (row.Item_Name, row.Amt_In_Stock,
+                                  row.Quantity_Requested, row.Comments)
+        br, la, pg, gs = row.Broiler, row.Layer, row.Pigs, row.Gen_Supply
+    txt = lambda v: ("" if v is None else str(v)).strip()
+    flag = lambda v: int(bool(v))
+    return (txt(name), txt(stock), txt(qty), txt(comm),
+            flag(br), flag(la), flag(pg), flag(gs))
+
+
+def _items_differ(cur, doc, new_items):
+    cur.execute("SELECT Item_Name, Amt_In_Stock, Quantity_Requested, Comments, "
+                "Broiler, Layer, Pigs, Gen_Supply "
+                "FROM REQUISITION.REQUISITION_ITEMS WHERE Document_Number = ?", (doc,))
+    old = sorted(_norm_item(r) for r in cur.fetchall())
+    new = sorted(_norm_item(i) for i in new_items)
+    return old != new
+
+
+def _requesting_of(cur, doc):
+    cur.execute("SELECT Requesting FROM REQUISITION.REQUISITION_TABLE "
+                "WHERE Document_Number = ?", (doc,))
+    r = cur.fetchone()
+    return ("" if not r or r[0] is None else str(r[0])).strip()
+
+
+def _items_adjusted(cur, doc, phase, fields, items):
+    """True if, at a review phase, the incoming items or the free-text
+    'Items Requested' differ from what is currently stored. Must be called
+    BEFORE the row and its items are overwritten."""
+    if phase not in REVIEW_PHASES:
+        return False
+    if _items_differ(cur, doc, items):
+        return True
+    return _requesting_of(cur, doc) != (fields.Requesting or "").strip()
+
+
 @app.get("/lists")
 def req_lists(_: int = Depends(current_user_id)):
     out = {}
@@ -811,10 +857,13 @@ def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
         cur.execute("SELECT Phase FROM REQUISITION.REQUISITION_TABLE "
                     "WHERE Document_Number = ?", (doc,))
         prow = cur.fetchone()
+        items_adjusted = False
         if prow is not None:
+            phase, action = prow[0] or "Draft", "Updated"
+            # Check for an HOD/VP items change BEFORE overwriting the row.
+            items_adjusted = _items_adjusted(cur, doc, phase, body.fields, body.items)
             cur.execute(f"UPDATE REQUISITION.REQUISITION_TABLE SET {_REQ_SET} "
                         "WHERE Document_Number=?", (*_req_params(body.fields), doc))
-            phase, action = prow[0] or "Draft", "Updated"
         else:
             cur.execute(
                 "INSERT INTO REQUISITION.REQUISITION_TABLE "
@@ -830,6 +879,9 @@ def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
                  date.today().isoformat(), name))
             phase, action = "Draft", "Saved"
         _req_log_history(cur, doc, phase, action, name)
+        if items_adjusted:
+            _req_log_history(cur, doc, phase, "Items Adjusted", name,
+                             comments="Items requested changed")
         _req_sync_items(cur, doc, body.items)
         conn.commit()
     return {"ok": True}
@@ -881,6 +933,11 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
         if next_phase == "Void" and not (body.comments or "").strip():
             raise HTTPException(400, "A reason is required to void a requisition.")
 
+        # Note an HOD/VP items change (checked before the row is overwritten).
+        items_adjusted = (next_phase != "Void" and
+                          _items_adjusted(cur, doc, current_phase,
+                                          body.fields, body.items))
+
         approver_col = APPROVER_PHASE_COLUMN.get(current_phase)
         # When an HOD skips straight to the VP, stamp them into the HOD
         # approver slot so their name and signature still show in the HOD box.
@@ -898,6 +955,9 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
             " WHERE Document_Number=?",
             (*_req_params(body.fields), next_phase, final_assignee,
              date.today().isoformat(), date.today().isoformat(), *extra_params, doc))
+        if items_adjusted:
+            _req_log_history(cur, doc, current_phase, "Items Adjusted", name,
+                             comments="Items requested changed")
         _req_log_history(cur, doc, current_phase,
                          "Voided" if next_phase == "Void" else "Submitted",
                          name, final_assignee, body.comments)
