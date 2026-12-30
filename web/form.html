@@ -800,8 +800,8 @@
         isVpChecked = !!(r && r.in_any);
       }
       const hodSkip = !!(vpSkipTarget && isHodChecked);
-      // Void: HOD only at HOD Review; VP only at VP Review / VP Approval.
-      const canVoid =
+      // Void / Return: HOD only at HOD Review; VP only at VP Review / VP Approval.
+      const canAct =
         (phase === "HOD Review" && isHodChecked) ||
         ((phase === "VP Review" || phase === "VP Approval") && isVpChecked);
 
@@ -814,13 +814,14 @@
       const phaseOptions = [naturalNext];
       if (phase === "VP Review") phaseOptions.push("Completed");
       if (hodSkip) phaseOptions.push(vpSkipTarget);
-      if (canVoid) phaseOptions.push("Void");
+      if (canAct) { phaseOptions.push("Return"); phaseOptions.push("Void"); }
 
       let nextPhaseControl;
       if (phaseOptions.length > 1) {
         const opts = phaseOptions.map(v => {
           let label = v;
           if (hodSkip && v === vpSkipTarget) label = `${v} \u2014 skip HOD Review`;
+          else if (v === "Return")          label = "Return to submitter for changes";
           else if (v === "Void")            label = "Void \u2014 cancel this requisition";
           return `<option value="${esc(v)}">${esc(label)}</option>`;
         }).join("");
@@ -873,13 +874,17 @@
     function onNextPhaseChange() {
       const np = document.getElementById("nextPhase").value;
       const wrap = document.getElementById("assigneeWrap");
-      // Completed and Void are terminal — no assignee needed
-      wrap.style.display = (np === "Completed" || np === "Void") ? "none" : "block";
+      // Completed, Void and Return choose their own recipient — no assignee picker.
+      const noAssignee = (np === "Completed" || np === "Void" || np === "Return");
+      wrap.style.display = noAssignee ? "none" : "block";
       const msg = document.getElementById("submitMsg");
       if (msg) {
         if (np === "Void") {
           msg.style.color = "#92400e";
           msg.textContent = "A reason is required to void \u2014 enter it in Comments below.";
+        } else if (np === "Return") {
+          msg.style.color = "#92400e";
+          msg.textContent = "The requisition goes back to whoever submitted it. A reason is required \u2014 enter it in Comments below.";
         } else {
           msg.textContent = "";
         }
@@ -894,8 +899,9 @@
     async function doSubmit() {
       const msg = document.getElementById("submitMsg");
       const nextPhase = document.getElementById("nextPhase").value;
-      const terminal = (nextPhase === "Completed" || nextPhase === "Void");
-      const assignee = terminal ? "" : document.getElementById("assignee").value;
+      const noAssignee = (nextPhase === "Completed" || nextPhase === "Void"
+                          || nextPhase === "Return");
+      const assignee = noAssignee ? "" : document.getElementById("assignee").value;
       const comments = document.getElementById("submitComments").value;
 
       if (nextPhase === "Void") {
@@ -906,7 +912,12 @@
         }
         if (!confirm("Void this requisition? This cannot be undone.")) return;
       }
-      if (!terminal && !assignee) {
+      if (nextPhase === "Return" && !comments.trim()) {
+        msg.style.color = "#DC2626";
+        msg.textContent = "Please enter a reason for returning it.";
+        return;
+      }
+      if (!noAssignee && !assignee) {
         msg.style.color = "#DC2626"; msg.textContent = "Please select an assignee.";
         return;
       }

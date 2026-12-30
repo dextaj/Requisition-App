@@ -728,6 +728,18 @@ def _items_adjusted(cur, doc, phase, fields, items):
     return _requesting_of(cur, doc) != (fields.Requesting or "").strip()
 
 
+def _return_target(cur, doc):
+    """Who to return a requisition to, and the phase to put it back at: the
+    most recent submission's submitter and the phase it was submitted from."""
+    cur.execute("SELECT TOP 1 Phase, Action_By FROM REQUISITION.REQUISITION_HISTORY "
+                "WHERE Document_Number = ? AND Action = 'Submitted' "
+                "ORDER BY History_ID DESC", (doc,))
+    r = cur.fetchone()
+    if r and r[0]:
+        return r[0], (r[1] or "")
+    return None, None
+
+
 @app.get("/lists")
 def req_lists(_: int = Depends(current_user_id)):
     out = {}
@@ -931,19 +943,31 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
         # Voiding (strict): an HOD may void only at HOD Review; a VP may void
         # only at VP Review or VP Approval. Void is a terminal state like
         # Completed - the requisition drops out of all active queues.
-        can_void = (
+        # Void / Return (strict): an HOD may act only at HOD Review; a VP only
+        # at VP Review or VP Approval. Void is terminal; Return sends the
+        # requisition back to whoever last submitted it, for corrections.
+        can_act = (
             (current_phase == "HOD Review" and _is_hod(cur, caller)) or
             (current_phase in ("VP Review", "VP Approval")
              and _in_any_group(cur, caller, ("VP",))))
-        if can_void:
+        if can_act:
             allowed.append("Void")
+            allowed.append("Return")
         requested = (body.next_phase or "").strip()
         next_phase = requested if requested in allowed else natural_next
-        if next_phase == "Void" and not (body.comments or "").strip():
-            raise HTTPException(400, "A reason is required to void a requisition.")
+        if next_phase in ("Void", "Return") and not (body.comments or "").strip():
+            raise HTTPException(
+                400, f"A reason is required to {next_phase.lower()} a requisition.")
+
+        is_return = (next_phase == "Return")
+        ret_phase = ret_person = None
+        if is_return:
+            ret_phase, ret_person = _return_target(cur, doc)
+            if not ret_phase:
+                raise HTTPException(409, "There is no submitter to return this to.")
 
         # Note an HOD/VP items change (checked before the row is overwritten).
-        items_adjusted = (next_phase != "Void" and
+        items_adjusted = (next_phase not in ("Void", "Return") and
                           _items_adjusted(cur, doc, current_phase,
                                           body.fields, body.items))
 
@@ -952,27 +976,33 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
         # approver slot so their name and signature still show in the HOD box.
         if vp_skip_target and next_phase == vp_skip_target:
             approver_col = "HOD_Approver_ID"
-        if next_phase == "Void":
-            approver_col = None            # a void is not an approval
+        if next_phase in ("Void", "Return"):
+            approver_col = None            # neither a void nor a return approves
         extra = f",{approver_col}=?" if approver_col else ""
         extra_params = (caller,) if approver_col else ()
-        terminal = next_phase in ("Completed", "Void")
-        final_assignee = "" if terminal else body.assignee
+
+        if is_return:
+            effective_phase, effective_assignee = ret_phase, ret_person
+        else:
+            terminal = next_phase in ("Completed", "Void")
+            effective_phase = next_phase
+            effective_assignee = "" if terminal else body.assignee
         cur.execute(
             f"UPDATE REQUISITION.REQUISITION_TABLE SET {_REQ_SET},"
             "Phase=?,Assign_To=?,Submit_Date=?,Complete_Date=?" + extra +
             " WHERE Document_Number=?",
-            (*_req_params(body.fields), next_phase, final_assignee,
+            (*_req_params(body.fields), effective_phase, effective_assignee,
              date.today().isoformat(), date.today().isoformat(), *extra_params, doc))
         if items_adjusted:
             _req_log_history(cur, doc, current_phase, "Items Adjusted", name,
                              comments="Items requested changed")
-        _req_log_history(cur, doc, current_phase,
-                         "Voided" if next_phase == "Void" else "Submitted",
-                         name, final_assignee, body.comments)
+        action = ("Returned" if is_return else
+                  "Voided" if next_phase == "Void" else "Submitted")
+        _req_log_history(cur, doc, current_phase, action, name,
+                         effective_assignee, body.comments)
         _req_sync_items(cur, doc, body.items)
         conn.commit()
-    return {"next_phase": next_phase}
+    return {"next_phase": effective_phase}
 
 # ============================================================================
 #  ATTACHMENTS (Azure Blob Storage version)
