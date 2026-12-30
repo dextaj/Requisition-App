@@ -88,6 +88,13 @@
                                 "VP Approval","Procurement","Principal Approval","Accounts","Completed"];
     const PHASES_TRANSPORT   = ["Draft","HOD Review","VP Approval","Accounts","Completed"];
     const ITEMS_CATEGORIES = ["Kitchen", "Household", "Stationery"];
+    // Phases at which the items requested may be adjusted: the creator at
+    // Draft, the HOD at HOD Review, and the VP at VP Review / VP Approval.
+    // Locked afterwards (Procurement, Principal Approval, Accounts).
+    const ITEM_EDIT_PHASES = ["", "Draft", "HOD Review", "VP Review", "VP Approval"];
+    function itemsEditable(phase) {
+      return ITEM_EDIT_PHASES.includes(phase || "");
+    }
     function getPhases(category, viaMaintenance) {
       if (category === "Transport") return PHASES_TRANSPORT;
       return viaMaintenance ? PHASES_MAINTENANCE : PHASES_STANDARD;
@@ -201,7 +208,8 @@
         case "Requesting": {            // Items Requested — only when no items table
           const usesItemsTable = (loaded.Site === "Farm" ||
                                   ITEMS_CATEGORIES.includes(loaded.Category));
-          return E(isDraft, !usesItemsTable);
+          // Editable by creator (Draft), HOD (HOD Review) and VP (VP phases).
+          return E(itemsEditable(phase), !usesItemsTable);
         }
 
         case "HOD_Comment":             // hidden at Draft; editable only at HOD Review
@@ -358,9 +366,10 @@
               <thead id="itemsHead">${renderItemHead()}</thead>
               <tbody id="itemsBody">${renderItemRows()}</tbody>
             </table>
+            ${itemsEditable(loaded.Phase || "") ? `
             <button onclick="addItem()" style="margin-top:10px;background:#f0eeea;color:#555550;
               border:none;border-radius:4px;padding:8px 14px;font-size:13px;cursor:pointer">
-              + Add Row</button>
+              + Add Row</button>` : ""}
           </div>
         </div>` : ""}
         ${renderAttachments()}
@@ -428,6 +437,8 @@
   
     function renderItemRows() {
       const isFarm = (loaded.Site === "Farm");
+      const editable = itemsEditable(loaded.Phase || "");
+      const dis = editable ? "" : "disabled";
       if (!loadedItems.length) {
         const cols = isFarm ? 9 : 5;
         return `<tr id="noItemsRow"><td colspan="${cols}" style="padding:8px;color:#78716C;font-size:13px">
@@ -435,29 +446,29 @@
       }
       return loadedItems.map((it, i) => {
         const farmCells = isFarm ? `
-          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox"
+          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox" ${dis}
               ${it.Broiler ? "checked" : ""} onchange="updateItemBool(${i},'Broiler',this.checked)"></td>
-          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox"
+          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox" ${dis}
               ${it.Layer ? "checked" : ""} onchange="updateItemBool(${i},'Layer',this.checked)"></td>
-          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox"
+          <td style="padding:4px;text-align:center;width:55px"><input type="checkbox" ${dis}
               ${it.Pigs ? "checked" : ""} onchange="updateItemBool(${i},'Pigs',this.checked)"></td>
-          <td style="padding:4px;text-align:center;width:65px"><input type="checkbox"
+          <td style="padding:4px;text-align:center;width:65px"><input type="checkbox" ${dis}
               ${it.Gen_Supply ? "checked" : ""} onchange="updateItemBool(${i},'Gen_Supply',this.checked)"></td>
         ` : "";
         return `
         <tr>
-          <td style="padding:4px"><input value="${esc(it.Item_Name)}"
+          <td style="padding:4px"><input value="${esc(it.Item_Name)}" ${dis}
               onchange="updateItem(${i},'Item_Name',this.value)" style="width:100%"></td>
-          <td style="padding:4px"><input value="${esc(it.Amt_In_Stock)}"
+          <td style="padding:4px"><input value="${esc(it.Amt_In_Stock)}" ${dis}
               onchange="updateItem(${i},'Amt_In_Stock',this.value)" style="width:100%"></td>
-          <td style="padding:4px"><input value="${esc(it.Quantity_Requested)}"
+          <td style="padding:4px"><input value="${esc(it.Quantity_Requested)}" ${dis}
               onchange="updateItem(${i},'Quantity_Requested',this.value)" style="width:100%"></td>
-          <td style="padding:4px"><input value="${esc(it.Comments)}"
+          <td style="padding:4px"><input value="${esc(it.Comments)}" ${dis}
               onchange="updateItem(${i},'Comments',this.value)" style="width:100%"></td>
           ${farmCells}
           <td style="padding:4px;text-align:center;width:36px">
-            <button onclick="removeItem(${i})" style="background:#DC2626;color:#fff;border:none;
-              border-radius:4px;width:28px;height:28px;cursor:pointer">✕</button></td>
+            ${editable ? `<button onclick="removeItem(${i})" style="background:#DC2626;color:#fff;border:none;
+              border-radius:4px;width:28px;height:28px;cursor:pointer">✕</button>` : ""}</td>
         </tr>`;
       }).join("");
     }
