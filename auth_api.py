@@ -595,9 +595,9 @@ STORAGE_DIR = os.environ.get(
 DOC_PREFIXES = {"Transport": "TRAN-", "Infrastructure": "INFR-",
                 "Household": "HSLD-", "Kitchen": "KTCN-"}
 PHASES_STANDARD    = ["Draft", "HOD Review", "VP Review",
-                      "Principal Approval", "Procurement", "Accounts", "Completed"]
+                      "Procurement", "Principal Approval", "Accounts", "Completed"]
 PHASES_MAINTENANCE = ["Draft", "HOD Review", "VP Review", "Maintenance Unit",
-                      "VP Approval", "Principal Approval", "Procurement", "Accounts", "Completed"]
+                      "VP Approval", "Procurement", "Principal Approval", "Accounts", "Completed"]
 PHASES_TRANSPORT   = ["Draft", "HOD Review", "VP Approval", "Accounts", "Completed"]
 APPROVER_PHASE_COLUMN = {
     "HOD Review": "HOD_Approver_ID", "VP Review": "VP_Approver_ID",
@@ -867,25 +867,40 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
                 and _is_hod(cur, caller)):
             vp_skip_target = phases[idx + 2]   # "VP Review" (or "VP Approval")
             allowed.append(vp_skip_target)
+        # Voiding (strict): an HOD may void only at HOD Review; a VP may void
+        # only at VP Review or VP Approval. Void is a terminal state like
+        # Completed - the requisition drops out of all active queues.
+        can_void = (
+            (current_phase == "HOD Review" and _is_hod(cur, caller)) or
+            (current_phase in ("VP Review", "VP Approval")
+             and _in_any_group(cur, caller, ("VP",))))
+        if can_void:
+            allowed.append("Void")
         requested = (body.next_phase or "").strip()
         next_phase = requested if requested in allowed else natural_next
+        if next_phase == "Void" and not (body.comments or "").strip():
+            raise HTTPException(400, "A reason is required to void a requisition.")
 
         approver_col = APPROVER_PHASE_COLUMN.get(current_phase)
         # When an HOD skips straight to the VP, stamp them into the HOD
         # approver slot so their name and signature still show in the HOD box.
         if vp_skip_target and next_phase == vp_skip_target:
             approver_col = "HOD_Approver_ID"
+        if next_phase == "Void":
+            approver_col = None            # a void is not an approval
         extra = f",{approver_col}=?" if approver_col else ""
         extra_params = (caller,) if approver_col else ()
-        final_assignee = "" if next_phase == "Completed" else body.assignee
+        terminal = next_phase in ("Completed", "Void")
+        final_assignee = "" if terminal else body.assignee
         cur.execute(
             f"UPDATE REQUISITION.REQUISITION_TABLE SET {_REQ_SET},"
             "Phase=?,Assign_To=?,Submit_Date=?,Complete_Date=?" + extra +
             " WHERE Document_Number=?",
             (*_req_params(body.fields), next_phase, final_assignee,
              date.today().isoformat(), date.today().isoformat(), *extra_params, doc))
-        _req_log_history(cur, doc, current_phase, "Submitted", name,
-                         final_assignee, body.comments)
+        _req_log_history(cur, doc, current_phase,
+                         "Voided" if next_phase == "Void" else "Submitted",
+                         name, final_assignee, body.comments)
         _req_sync_items(cur, doc, body.items)
         conn.commit()
     return {"next_phase": next_phase}

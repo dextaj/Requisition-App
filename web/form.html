@@ -83,9 +83,9 @@
     const doc = params.get("doc");
     const isNew = params.get("new") === "1";
     const PHASES_STANDARD    = ["Draft","HOD Review","VP Review",
-                                "Principal Approval","Procurement","Accounts","Completed"];
+                                "Procurement","Principal Approval","Accounts","Completed"];
     const PHASES_MAINTENANCE = ["Draft","HOD Review","VP Review","Maintenance Unit",
-                                "VP Approval","Principal Approval","Procurement","Accounts","Completed"];
+                                "VP Approval","Procurement","Principal Approval","Accounts","Completed"];
     const PHASES_TRANSPORT   = ["Draft","HOD Review","VP Approval","Accounts","Completed"];
     const ITEMS_CATEGORIES = ["Kitchen", "Household", "Stationery"];
     function getPhases(category, viaMaintenance) {
@@ -96,6 +96,7 @@
     let loaded = {};      // the full requisition as loaded (all fields preserved)
     let lists = {};       // dropdown options
     let isHodChecked = null;   // cached result of /auth/is-hod (null = not asked yet)
+    let isVpChecked = null;    // cached result of /auth/in-any-group?group=VP
     let loadedItems = [];
     let loadedHistory = [];
     let loadedAttachments = [];
@@ -121,6 +122,7 @@
       if (p === "draft") return "background:#fffbeb;color:#92400e";
       if (p.includes("review")) return "background:#eff6ff;color:#1e3a8a";
       if (p === "completed") return "background:#dcfce7;color:#166534";
+      if (p === "void") return "background:#fee2e2;color:#991b1b";
       if (p === "accounts") return "background:#f9fafb;color:#6b7280";
       return "background:#f0fdf4;color:#14532d";
     }
@@ -212,7 +214,7 @@
         case "Principal_Comment":       // shown from Principal Approval on; editable there
           return E(phase === "Principal Approval",
                    !["", "Draft", "HOD Review", "VP Review",
-                     "Maintenance Unit", "VP Approval"].includes(phase));
+                     "Maintenance Unit", "VP Approval", "Procurement"].includes(phase));
 
         case "Cost":                    // editable except at Accounts (locked there)
           return E(phase !== "Accounts");
@@ -234,7 +236,7 @@
         case "Principal_Signature":
           return E(false,   // read-only display
                    !["", "Draft", "HOD Review", "VP Review",
-                     "Maintenance Unit", "VP Approval"].includes(phase));
+                     "Maintenance Unit", "VP Approval", "Procurement"].includes(phase));
         
         case "Maintenance":   // Maintenance Area — shown for Infrastructure, editable at Draft
           return E(isDraft, loaded.Category === "Infrastructure");
@@ -756,34 +758,44 @@
         return;
       }
       const naturalNext = phases[idx + 1];
-      const vpChoice = (phase === "VP Review");
 
       // An HOD submitting their own Draft can skip HOD Review and send it
       // straight to the VP phase (the one just after HOD Review).
       const vpSkipTarget = (phase === "Draft" && phases[idx + 2]) ? phases[idx + 2] : null;
-      if (vpSkipTarget && isHodChecked === null) {
+      if ((vpSkipTarget || phase === "HOD Review") && isHodChecked === null) {
         const r = await api("/auth/is-hod");
         isHodChecked = !!(r && r.is_hod);
       }
+      if ((phase === "VP Review" || phase === "VP Approval") && isVpChecked === null) {
+        const r = await api("/auth/in-any-group?group=VP");
+        isVpChecked = !!(r && r.in_any);
+      }
       const hodSkip = !!(vpSkipTarget && isHodChecked);
+      // Void: HOD only at HOD Review; VP only at VP Review / VP Approval.
+      const canVoid =
+        (phase === "HOD Review" && isHodChecked) ||
+        ((phase === "VP Review" || phase === "VP Approval") && isVpChecked);
 
       // Load users for the assignee dropdown (once)
       if (!userNames.length) {
         userNames = await api("/user-names") || [];
       }
 
-      // Build the next-phase control
+      // Assemble the phases this user may send the requisition to.
+      const phaseOptions = [naturalNext];
+      if (phase === "VP Review") phaseOptions.push("Completed");
+      if (hodSkip) phaseOptions.push(vpSkipTarget);
+      if (canVoid) phaseOptions.push("Void");
+
       let nextPhaseControl;
-      if (vpChoice) {
-        nextPhaseControl = `<select id="nextPhase" onchange="onNextPhaseChange()">
-            <option value="${esc(naturalNext)}">${esc(naturalNext)}</option>
-            <option value="Completed">Completed</option>
-          </select>`;
-      } else if (hodSkip) {
-        nextPhaseControl = `<select id="nextPhase" onchange="onNextPhaseChange()">
-            <option value="${esc(naturalNext)}">${esc(naturalNext)}</option>
-            <option value="${esc(vpSkipTarget)}">${esc(vpSkipTarget)} &mdash; skip HOD Review</option>
-          </select>`;
+      if (phaseOptions.length > 1) {
+        const opts = phaseOptions.map(v => {
+          let label = v;
+          if (hodSkip && v === vpSkipTarget) label = `${v} \u2014 skip HOD Review`;
+          else if (v === "Void")            label = "Void \u2014 cancel this requisition";
+          return `<option value="${esc(v)}">${esc(label)}</option>`;
+        }).join("");
+        nextPhaseControl = `<select id="nextPhase" onchange="onNextPhaseChange()">${opts}</select>`;
       } else {
         nextPhaseControl = `<input id="nextPhase" value="${esc(naturalNext)}" readonly
                              style="background:#F0F0F0">`;
@@ -832,8 +844,17 @@
     function onNextPhaseChange() {
       const np = document.getElementById("nextPhase").value;
       const wrap = document.getElementById("assigneeWrap");
-      // Completed is terminal — no assignee needed
-      wrap.style.display = (np === "Completed") ? "none" : "block";
+      // Completed and Void are terminal — no assignee needed
+      wrap.style.display = (np === "Completed" || np === "Void") ? "none" : "block";
+      const msg = document.getElementById("submitMsg");
+      if (msg) {
+        if (np === "Void") {
+          msg.style.color = "#92400e";
+          msg.textContent = "A reason is required to void \u2014 enter it in Comments below.";
+        } else {
+          msg.textContent = "";
+        }
+      }
     }
 
     function closeSubmit() {
@@ -844,11 +865,19 @@
     async function doSubmit() {
       const msg = document.getElementById("submitMsg");
       const nextPhase = document.getElementById("nextPhase").value;
-      const completing = (nextPhase === "Completed");
-      const assignee = completing ? "" : document.getElementById("assignee").value;
+      const terminal = (nextPhase === "Completed" || nextPhase === "Void");
+      const assignee = terminal ? "" : document.getElementById("assignee").value;
       const comments = document.getElementById("submitComments").value;
 
-      if (!completing && !assignee) {
+      if (nextPhase === "Void") {
+        if (!comments.trim()) {
+          msg.style.color = "#DC2626";
+          msg.textContent = "Please enter a reason for voiding.";
+          return;
+        }
+        if (!confirm("Void this requisition? This cannot be undone.")) return;
+      }
+      if (!terminal && !assignee) {
         msg.style.color = "#DC2626"; msg.textContent = "Please select an assignee.";
         return;
       }
