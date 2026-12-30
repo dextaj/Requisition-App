@@ -624,6 +624,7 @@ class ReqFields(BaseModel):
     Send_IT: int = 0; Send_Maintenance: int = 0
     Processed_Refs: str = ""
     Needed_By: str = ""        # date items/services are required by (ISO yyyy-mm-dd)
+    Committee: str = ""        # committee name, used when Department = Committee
 
 class ReqItem(BaseModel):
     Item_Name: str = ""; Amt_In_Stock: str = ""; Quantity_Requested: str = ""
@@ -650,7 +651,7 @@ _REQ_SET = ("Site=?,Category=?,Maintenance=?,Department=?,Academic=?,Supplier=?,
             "Trip_Date=?,Destination=?,Departure_Time=?,Cost=?,VP_Signature=?,"
             "Principal_Signature=?,Accounts_Acknowledged=?,"
             "Send_Kitchen=?,Send_Household=?,Send_IT=?,Send_Maintenance=?,Processed_Refs=?,"
-            "Needed_By=?")
+            "Needed_By=?,Committee=?")
 
 
 def _req_params(f):
@@ -660,7 +661,7 @@ def _req_params(f):
             f.Trip_Date, f.Destination, f.Departure_Time, f.Cost, f.VP_Signature,
             f.Principal_Signature, f.Accounts_Acknowledged,
             f.Send_Kitchen, f.Send_Household, f.Send_IT, f.Send_Maintenance,
-            f.Processed_Refs, f.Needed_By)
+            f.Processed_Refs, f.Needed_By, f.Committee)
 
 def _req_log_history(cur, doc, phase, action, action_by, assigned_to="", comments=""):
     cur.execute("INSERT INTO REQUISITION.REQUISITION_HISTORY "
@@ -875,9 +876,9 @@ def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
                 "Maintenance_Unit, Trip_Date, Destination, Departure_Time, Cost, "
                 "VP_Signature, Principal_Signature, Accounts_Acknowledged, "
                 "Send_Kitchen, Send_Household, Send_IT, Send_Maintenance, Processed_Refs, "
-                "Needed_By, Phase, "
+                "Needed_By, Committee, Phase, "
                 "Submit_Date, Assign_To) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, doc, *_req_params(body.fields), "Draft",
                  date.today().isoformat(), name))
             phase, action = "Draft", "Saved"
@@ -911,15 +912,20 @@ def req_submit(doc: str, body: SubmitReqIn, caller: int = Depends(current_user_i
         if idx + 1 >= len(phases):
             raise HTTPException(409, "Already at the final phase.")
         natural_next = phases[idx + 1]
+        # A Committee requisition always skips HOD Review and goes straight to
+        # the VP phase, whoever submits it.
+        is_committee = (body.fields.Department or "").strip().lower() == "committee"
+        if current_phase == "Draft" and is_committee and idx + 2 < len(phases):
+            natural_next = phases[idx + 2]     # skip HOD Review -> VP phase
         allowed = [natural_next]
         if current_phase == "VP Review":
             allowed.append("Completed")
-        # An HOD submitting their own Draft can skip HOD Review and send it
-        # straight to the VP phase (the phase just after HOD Review). They are
-        # the HOD, so there is no separate HOD approval step to wait on.
+        # An HOD submitting their own (non-committee) Draft can optionally skip
+        # HOD Review and send it straight to the VP phase. They are the HOD, so
+        # there is no separate HOD approval step to wait on.
         vp_skip_target = None
         if (current_phase == "Draft" and idx + 2 < len(phases)
-                and _is_hod(cur, caller)):
+                and not is_committee and _is_hod(cur, caller)):
             vp_skip_target = phases[idx + 2]   # "VP Review" (or "VP Approval")
             allowed.append(vp_skip_target)
         # Voiding (strict): an HOD may void only at HOD Review; a VP may void
@@ -1124,6 +1130,8 @@ def build_requisition_pdf(data: dict) -> bytes:
         ("Needed By", data.get("needed_by")),
         ("Current Phase", data.get("phase")),
     ]
+    if data.get("committee"):
+        summary.append(("Committee", data.get("committee")))
     if data.get("category") == "Transport":
         summary += [("Date of Trip", data.get("trip_date")),
                     ("Destination", data.get("destination")),
@@ -1329,6 +1337,7 @@ def req_pdf(doc: str, _: int = Depends(current_user_id)):
         "purpose":         req.get("Purpose"),
         "cost":            req.get("Cost"),
         "needed_by":       req.get("Needed_By"),
+        "committee":       req.get("Committee"),
         "phase":           req.get("Phase"),
         "trip_date":       req.get("Trip_Date"),
         "destination":     req.get("Destination"),

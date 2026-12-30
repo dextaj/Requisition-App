@@ -255,6 +255,9 @@
 
         case "Academic":      // shown when Department = Academic
           return E(isDraft, loaded.Department === "Academic");
+
+        case "Committee":     // committee name — shown when Department = Committee
+          return E(isDraft, (loaded.Department || "").toLowerCase() === "committee");
     
         case "Maintenance_Unit":   // "Route through Maintenance" — editable at VP Review
           return E(phase === "VP Review",
@@ -324,6 +327,7 @@
             ${fld("Purpose", "Purpose", "input", null, true)}
             ${fld("Maintenance", "Maintenance Area", "select", lists.maintenance)}
             ${fld("Academic", "Academic Department", "select", lists.academic)}
+            ${fld("Committee", "Committee Name", "input")}
             ${fld("Trip_Date", "Trip Date", "input")}
             ${fld("Destination", "Destination", "input")}
             ${fld("Departure_Time", "Time of Departure", "input")}
@@ -437,7 +441,7 @@
                       "Purpose","Requesting","HOD_Comment","VP_Comment","Principal_Comment",
                       "VP_Signature","Principal_Signature",
                       "Accounts_Acknowledged", "Send_Kitchen","Send_Household","Send_IT",
-                      "Send_Maintenance", "Maintenance","Academic","Trip_Date","Destination","Departure_Time",];
+                      "Send_Maintenance", "Maintenance","Academic","Committee","Trip_Date","Destination","Departure_Time",];
   
     function renderItemRows() {
       const isFarm = (loaded.Site === "Farm");
@@ -660,7 +664,11 @@
     }
     function renderTracker() {
       const phase = loaded.Phase || "";
-      const phases = getPhases(loaded.Category, loaded.Maintenance_Unit == 1);
+      let phases = getPhases(loaded.Category, loaded.Maintenance_Unit == 1);
+      // Committee requisitions skip HOD Review, so drop it from the tracker.
+      if ((loaded.Department || "").toLowerCase() === "committee") {
+        phases = phases.filter(p => p !== "HOD Review");
+      }
       const idx = phases.indexOf(phase);
       let html = '<div class="tracker">';
       phases.forEach((p, i) => {
@@ -772,11 +780,17 @@
         alert("This requisition is already at the final phase.");
         return;
       }
-      const naturalNext = phases[idx + 1];
+      // A Committee requisition always skips HOD Review -> straight to the VP.
+      const isCommittee = (loaded.Department || "").toLowerCase() === "committee";
+      let naturalNext = phases[idx + 1];
+      if (phase === "Draft" && isCommittee && phases[idx + 2]) {
+        naturalNext = phases[idx + 2];
+      }
 
-      // An HOD submitting their own Draft can skip HOD Review and send it
-      // straight to the VP phase (the one just after HOD Review).
-      const vpSkipTarget = (phase === "Draft" && phases[idx + 2]) ? phases[idx + 2] : null;
+      // An HOD submitting their own (non-committee) Draft can optionally skip
+      // HOD Review and send it straight to the VP phase.
+      const vpSkipTarget =
+        (phase === "Draft" && !isCommittee && phases[idx + 2]) ? phases[idx + 2] : null;
       if ((vpSkipTarget || phase === "HOD Review") && isHodChecked === null) {
         const r = await api("/auth/is-hod");
         isHodChecked = !!(r && r.is_hod);
