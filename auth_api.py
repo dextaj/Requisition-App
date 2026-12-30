@@ -623,6 +623,7 @@ class ReqFields(BaseModel):
     Send_Kitchen: int = 0; Send_Household: int = 0
     Send_IT: int = 0; Send_Maintenance: int = 0
     Processed_Refs: str = ""
+    Needed_By: str = ""        # date items/services are required by (ISO yyyy-mm-dd)
 
 class ReqItem(BaseModel):
     Item_Name: str = ""; Amt_In_Stock: str = ""; Quantity_Requested: str = ""
@@ -648,7 +649,8 @@ _REQ_SET = ("Site=?,Category=?,Maintenance=?,Department=?,Academic=?,Supplier=?,
             "Contractor=?,Material=?,VP_Approval=?,Principal_Comment=?,Maintenance_Unit=?,"
             "Trip_Date=?,Destination=?,Departure_Time=?,Cost=?,VP_Signature=?,"
             "Principal_Signature=?,Accounts_Acknowledged=?,"
-            "Send_Kitchen=?,Send_Household=?,Send_IT=?,Send_Maintenance=?,Processed_Refs=?")
+            "Send_Kitchen=?,Send_Household=?,Send_IT=?,Send_Maintenance=?,Processed_Refs=?,"
+            "Needed_By=?")
 
 
 def _req_params(f):
@@ -658,7 +660,7 @@ def _req_params(f):
             f.Trip_Date, f.Destination, f.Departure_Time, f.Cost, f.VP_Signature,
             f.Principal_Signature, f.Accounts_Acknowledged,
             f.Send_Kitchen, f.Send_Household, f.Send_IT, f.Send_Maintenance,
-            f.Processed_Refs)
+            f.Processed_Refs, f.Needed_By)
 
 def _req_log_history(cur, doc, phase, action, action_by, assigned_to="", comments=""):
     cur.execute("INSERT INTO REQUISITION.REQUISITION_HISTORY "
@@ -872,9 +874,10 @@ def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
                 "Request_Type, Scope, Contractor, Material, VP_Approval, Principal_Comment, "
                 "Maintenance_Unit, Trip_Date, Destination, Departure_Time, Cost, "
                 "VP_Signature, Principal_Signature, Accounts_Acknowledged, "
-                "Send_Kitchen, Send_Household, Send_IT, Send_Maintenance, Processed_Refs, Phase, "
+                "Send_Kitchen, Send_Household, Send_IT, Send_Maintenance, Processed_Refs, "
+                "Needed_By, Phase, "
                 "Submit_Date, Assign_To) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, doc, *_req_params(body.fields), "Draft",
                  date.today().isoformat(), name))
             phase, action = "Draft", "Saved"
@@ -1118,6 +1121,7 @@ def build_requisition_pdf(data: dict) -> bytes:
         ("Purchased At", data.get("supplier")),
         ("Purpose", data.get("purpose")),
         ("Cost", data.get("cost")),
+        ("Needed By", data.get("needed_by")),
         ("Current Phase", data.get("phase")),
     ]
     if data.get("category") == "Transport":
@@ -1324,6 +1328,7 @@ def req_pdf(doc: str, _: int = Depends(current_user_id)):
         "supplier":        req.get("Supplier"),
         "purpose":         req.get("Purpose"),
         "cost":            req.get("Cost"),
+        "needed_by":       req.get("Needed_By"),
         "phase":           req.get("Phase"),
         "trip_date":       req.get("Trip_Date"),
         "destination":     req.get("Destination"),

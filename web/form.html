@@ -203,6 +203,7 @@
         // Details fields — editable only at Draft
         case "Created_By": case "Supplier": case "Purpose":
         case "Site": case "Category": case "Department":
+        case "Needed_By":               // date needed by — set at Draft
           return E(isDraft);
 
         case "Requesting": {            // Items Requested — only when no items table
@@ -288,6 +289,8 @@
           inner = `<select id="${name}" ${dis} ${bg}>${opts}</select>`;
         } else if (kind === "textarea") {
           inner = `<textarea id="${name}" ${dis} ${bg}>${esc(val)}</textarea>`;
+        } else if (kind === "date") {
+          inner = `<input type="date" id="${name}" value="${esc(val)}" ${dis} ${bg}>`;
         } else {
           inner = `<input id="${name}" value="${esc(val)}" ${dis} ${bg}>`;
         }
@@ -317,6 +320,7 @@
             ${fld("Department", "Department", "select", lists.department)}
             ${fld("Supplier", "Purchased At", "input")}
             ${fld("Cost", "Cost", "input")}
+            ${fld("Needed_By", "Needed By", "date")}
             ${fld("Purpose", "Purpose", "input", null, true)}
             ${fld("Maintenance", "Maintenance Area", "select", lists.maintenance)}
             ${fld("Academic", "Academic Department", "select", lists.academic)}
@@ -429,7 +433,7 @@
       }  
     }
     // IDs of the inputs we render, mapping to field names
-    const EDITABLE = ["Created_By","Site","Category","Department","Supplier","Cost",
+    const EDITABLE = ["Created_By","Site","Category","Department","Supplier","Cost","Needed_By",
                       "Purpose","Requesting","HOD_Comment","VP_Comment","Principal_Comment",
                       "VP_Signature","Principal_Signature",
                       "Accounts_Acknowledged", "Send_Kitchen","Send_Household","Send_IT",
