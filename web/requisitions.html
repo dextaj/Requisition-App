@@ -59,8 +59,8 @@
     <div style="display:flex;flex-wrap:wrap;gap:8px;flex:1">
       <span id="deptButtons" style="display:contents"></span>
     </div>
-    <button id="markProcessedBtn" onclick="markProcessed()"
-            style="display:none;background:#16794C;color:#fff">Mark Processed</button>
+    <button id="markProcessedBtn" onclick="createChildren()"
+            style="display:none;background:#16794C;color:#fff">Create Requisition</button>
   </div>
   <div class="bar" id="dateBar" style="display:none;padding-top:0">
     <span style="font-size:12px;color:#78716C;font-weight:bold">Completed:</span>
@@ -182,13 +182,17 @@
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
       const inDept = deptRows !== null && deptFilter;
+      // by-department rows carry a trailing "Being_Processed" flag (1/0).
+      const beingProcessed = (r) => r[r.length - 1] == 1;
       for (const r of rows) {
         const tr = document.createElement("tr");
         tr.style.cursor = "pointer";
         tr.onclick = () => { window.location.href = `form.html?doc=${encodeURIComponent(r[2])}`; };
         const checkCell = inDept
-          ? `<td style="text-align:center"><input type="checkbox" class="procChk"
-               value="${esc(r[2])}" onclick="event.stopPropagation()"></td>`
+          ? (beingProcessed(r)
+              ? `<td style="text-align:center;font-size:11px;color:#92400e;white-space:nowrap">⏳ Processing</td>`
+              : `<td style="text-align:center"><input type="checkbox" class="procChk"
+                   value="${esc(r[2])}" onclick="event.stopPropagation()"></td>`)
           : "";
         tr.innerHTML = checkCell + `
           <td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td>
@@ -280,23 +284,34 @@
       }
     }
     
-        async function markProcessed() {
+    async function createChildren() {
       const checked = [...document.querySelectorAll(".procChk:checked")].map(c => c.value);
-      if (!checked.length) { alert("Select at least one requisition to mark processed."); return; }
-      if (!confirm(`Mark ${checked.length} requisition(s) as processed for ${deptFilter}?`)) return;
+      if (!checked.length) { alert("Select at least one requisition."); return; }
+      if (!confirm(`Create a new ${deptFilter} requisition from ${checked.length} selected item(s)?`)) return;
       const msg = document.getElementById("msg");
-      msg.textContent = "Updating…";
+      msg.textContent = "Creating…";
       try {
-        const res = await fetch(`${API_BASE}/requisitions/mark-processed`, {
-          method: "POST",
-          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ department: deptFilter, doc_numbers: checked })
-        });
-        if (res.status === 401) { window.location.href = "login.html"; return; }
-        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const created = [];
+        for (const doc of checked) {
+          const res = await fetch(`${API_BASE}/requisitions/${encodeURIComponent(doc)}/create-child`, {
+            method: "POST",
+            headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ department: deptFilter })
+          });
+          if (res.status === 401) { window.location.href = "login.html"; return; }
+          if (!res.ok) throw new Error(`Request failed (${res.status})`);
+          const data = await res.json();
+          if (data && data.doc_number) created.push(data.doc_number);
+        }
+        // Refresh the queue — the parents now show "Processing".
         deptRows = await apiGet(`/requisitions/by-department/${encodeURIComponent(deptFilter)}`) || [];
-        msg.textContent = deptRows.length ? "" : "No completed requisitions for this department.";
+        if (created.length === 1) {
+          // Jump straight into the single new requisition to fill it in.
+          window.location.href = `form.html?doc=${encodeURIComponent(created[0])}`;
+          return;
+        }
         render();
+        msg.textContent = `Created ${created.length} requisition(s): ${created.join(", ")}. Find them under "Assigned to me".`;
       } catch (err) {
         msg.textContent = "Error: " + err.message;
       }

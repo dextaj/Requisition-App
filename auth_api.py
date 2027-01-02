@@ -835,15 +835,69 @@ def list_by_department(dept: str, _: int = Depends(current_user_id)):
     like = f"%;{dept};%"
     with get_connection() as conn:
         cur = conn.cursor()
-        # Completed requisitions sent to this department that it hasn't yet
-        # marked processed. Names are wrapped in ';' so matches are exact.
+        # Completed requisitions sent to this department. A parent drops off
+        # once THIS department has a completed child requisition for it. A
+        # trailing "Being_Processed" column flags parents whose child for this
+        # department is still in progress (not Completed, not Void).
         cur.execute(
-            "SELECT * FROM REQUISITION.REQUISITION_TABLE "
-            "WHERE Phase = 'Completed' "
-            "AND ';' + ISNULL(Send_Departments, '') + ';' LIKE ? "
-            "AND ';' + ISNULL(Processed_Departments, '') + ';' NOT LIKE ?",
-            (like, like))
+            "SELECT t.*, "
+            "  CASE WHEN EXISTS (SELECT 1 FROM REQUISITION.REQUISITION_TABLE c "
+            "       WHERE c.Parent_Doc = t.Document_Number AND c.Parent_Department = ? "
+            "         AND c.Phase NOT IN ('Completed','Void')) THEN 1 ELSE 0 END "
+            "  AS Being_Processed "
+            "FROM REQUISITION.REQUISITION_TABLE t "
+            "WHERE t.Phase = 'Completed' "
+            "AND ';' + ISNULL(t.Send_Departments, '') + ';' LIKE ? "
+            "AND NOT EXISTS (SELECT 1 FROM REQUISITION.REQUISITION_TABLE c2 "
+            "     WHERE c2.Parent_Doc = t.Document_Number AND c2.Parent_Department = ? "
+            "       AND c2.Phase = 'Completed')",
+            (dept, like, dept))
         return [list(r) for r in cur.fetchall()]
+
+
+class CreateChildIn(BaseModel):
+    department: str = ""
+
+
+@app.post("/requisitions/{doc}/create-child")
+def create_child(doc: str, body: CreateChildIn, caller: int = Depends(current_user_id)):
+    """Create a new, blank requisition linked back to `doc` (its parent),
+    defaulting its Department to the fulfilment department it was raised from."""
+    dept = (body.department or "").strip()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        name = _caller_name(cur, caller)
+        cur.execute("SELECT Document_Number FROM REQUISITION.REQUISITION_TABLE "
+                    "WHERE Document_Number = ?", (doc,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Parent requisition not found.")
+        # Children use the default 'OFFS-' prefix; category is chosen later on
+        # the form, and an existing doc number is never regenerated there.
+        prefix = "OFFS-"
+        cur.execute("SELECT MAX(Document_Number) FROM REQUISITION.REQUISITION_TABLE "
+                    "WHERE Document_Number LIKE ?", (f"%{prefix}%",))
+        row = cur.fetchone()
+        counter = 0
+        if row and row[0]:
+            nums = re.findall(r"\d+", row[0])
+            counter = int(nums[-1]) if nums else 0
+        new_doc = f"{prefix}{counter + 1:05d}"
+        child = ReqFields(Department=dept)   # blank except the default department
+        cur.execute(
+            "INSERT INTO REQUISITION.REQUISITION_TABLE "
+            "(Created_By, Document_Number, Site, Category, Maintenance, Department, "
+            "Academic, Supplier, Purpose, Requesting, HOD_Comment, VP_Comment, "
+            "Request_Type, Scope, Contractor, Material, VP_Approval, Principal_Comment, "
+            "Maintenance_Unit, Trip_Date, Destination, Departure_Time, Cost, "
+            "VP_Signature, Principal_Signature, Accounts_Acknowledged, "
+            "Send_Departments, Processed_Refs, Needed_By, Committee, "
+            "Parent_Doc, Parent_Department, Phase, Submit_Date, Assign_To) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (name, new_doc, *_req_params(child), doc, dept, "Draft",
+             date.today().isoformat(), name))
+        _req_log_history(cur, new_doc, "Draft", f"Created from {doc}", name)
+        conn.commit()
+        return {"doc_number": new_doc, "parent": doc}
 
 
 class ProcessReqIn(BaseModel):
@@ -1172,6 +1226,8 @@ def build_requisition_pdf(data: dict) -> bytes:
         ("Needed By", data.get("needed_by")),
         ("Current Phase", data.get("phase")),
     ]
+    if data.get("parent_doc"):
+        summary.append(("Created From", data.get("parent_doc")))
     if data.get("committee"):
         summary.append(("Committee", data.get("committee")))
     if data.get("sent_to"):
@@ -1383,6 +1439,7 @@ def req_pdf(doc: str, _: int = Depends(current_user_id)):
         "needed_by":       req.get("Needed_By"),
         "committee":       req.get("Committee"),
         "sent_to":         req.get("Send_Departments"),
+        "parent_doc":      req.get("Parent_Doc"),
         "phase":           req.get("Phase"),
         "trip_date":       req.get("Trip_Date"),
         "destination":     req.get("Destination"),

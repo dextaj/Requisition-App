@@ -273,6 +273,9 @@
 
         case "Committee":     // committee name — shown when Department = Committee
           return E(isDraft, (loaded.Department || "").toLowerCase() === "committee");
+
+        case "Parent_Doc":    // parent reference — read-only, shown only on a child
+          return E(false, !!loaded.Parent_Doc);
     
         case "Maintenance_Unit":   // "Route through Maintenance" — editable at VP Review
           return E(phase === "VP Review",
@@ -300,8 +303,10 @@
         const bg = rule.editable ? "" : 'style="background:#F0F0F0"';
         let inner;
         if (kind === "select") {
+          const list = (options || []).slice();
+          if (val && !list.includes(val)) list.unshift(val);  // keep a stored value not in the list
           const opts = ['<option value=""></option>'].concat(
-            (options || []).map(o =>
+            list.map(o =>
               `<option value="${esc(o)}"${o === val ? " selected" : ""}>${esc(o)}</option>`)
           ).join("");
           inner = `<select id="${name}" ${dis} ${bg}>${opts}</select>`;
@@ -350,6 +355,7 @@
             <span class="phase" style="${phaseColor(phase)}">${esc(phase)}</span>
           </h2>
           <div class="grid">            
+            ${fld("Parent_Doc", "Created From (Parent Requisition)", "input")}
             ${fld("Created_By", "Created By", "input")}
             ${fld("Site", "Site", "select", lists.site)}
             ${fld("Category", "Category", "select", lists.category)}
