@@ -56,10 +56,7 @@
   <div class="bar" style="padding-top:0">
     <span style="font-size:12px;color:#78716C;font-weight:bold">Department:</span>
     <button id="fltAll" class="active" onclick="setDept('')">Show All</button>
-    <button id="fltKitchen" onclick="setDept('kitchen')">Kitchen</button>
-    <button id="fltHousehold" onclick="setDept('household')">Household</button>
-    <button id="fltIT" onclick="setDept('it')">IT</button>    
-    <button id="fltMaintenance" onclick="setDept('maintenance')">Maintenance</button>
+    <span id="deptButtons" style="display:contents"></span>
     <button id="markProcessedBtn" onclick="markProcessed()"
             style="display:none;background:#16794C;color:#fff;margin-left:auto">Mark Processed</button>
   </div> 
@@ -98,10 +95,25 @@
 
     let allRows = [];
     let scope = "mine";
-    let deptFilter = "";  // "", "kitchen", "household", "it", "maintenance"
-    // Column indices of the Send_* flags in the row array — ADJUST THESE
-    const DEPT_COL = { kitchen: 36, household: 37, it: 38, maintenance: 39 };    
+    let deptFilter = "";  // "" (Show All) or an exact department name
+    // Departments for the fulfilment filter bar: the Department keyword list
+    // plus these extras, deduped and sorted.
+    const SEND_DEPT_EXTRAS = ["Music", "Library", "Accounts",
+      "Assessment & Intervention", "Nurse", "Security",
+      "Deans and Wardens", "Research & Development"];
     let sortCol = 2, sortAsc = true;
+
+    function buildDeptButtons(departmentList) {
+      const set = new Set([...(departmentList || []), ...SEND_DEPT_EXTRAS]);
+      const depts = [...set].map(s => String(s).trim()).filter(Boolean)
+                            .sort((a, b) => a.localeCompare(b));
+      const holder = document.getElementById("deptButtons");
+      holder.innerHTML = depts.map(d =>
+        `<button class="deptBtn" data-dept="${d.replace(/"/g, '&quot;')}">${d}</button>`
+      ).join("");
+      holder.querySelectorAll(".deptBtn").forEach(btn =>
+        btn.addEventListener("click", () => setDept(btn.dataset.dept)));
+    }
 
     // Helper: authenticated fetch
     async function apiGet(path) {
@@ -127,6 +139,12 @@
           document.getElementById("btnUsers").style.display = "";
           document.getElementById("btnCompleted").style.display = "";
         }
+
+        // Build the department fulfilment filter bar from the keyword list.
+        try {
+          const lists = await apiGet("/lists") || {};
+          buildDeptButtons(lists.department || []);
+        } catch (e) { buildDeptButtons([]); }
 
         allRows = await apiGet(`/requisitions?scope=${scope}`) || [];
         msg.textContent = allRows.length ? "" : "No requisitions found.";
@@ -241,12 +259,9 @@
 
     async function setDept(d) {
       deptFilter = d;
-      for (const [key, id] of Object.entries({
-        "": "fltAll", kitchen: "fltKitchen", household: "fltHousehold",
-        it: "fltIT", maintenance: "fltMaintenance"
-      })) {
-        document.getElementById(id).classList.toggle("active", key === d);
-      }
+      document.getElementById("fltAll").classList.toggle("active", !d);
+      document.querySelectorAll(".deptBtn").forEach(btn =>
+        btn.classList.toggle("active", btn.dataset.dept === d));
       if (!d) {
         deptRows = null;          // "All" — back to the normal list
         render();
@@ -255,7 +270,7 @@
       const msg = document.getElementById("msg");
       msg.textContent = "Loading…";
       try {
-        deptRows = await apiGet(`/requisitions/by-department/${d}`) || [];
+        deptRows = await apiGet(`/requisitions/by-department/${encodeURIComponent(d)}`) || [];
         msg.textContent = deptRows.length ? "" : "No completed requisitions for this department.";
         render();
       } catch (err) {
@@ -277,7 +292,7 @@
         });
         if (res.status === 401) { window.location.href = "login.html"; return; }
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
-        deptRows = await apiGet(`/requisitions/by-department/${deptFilter}`) || [];
+        deptRows = await apiGet(`/requisitions/by-department/${encodeURIComponent(deptFilter)}`) || [];
         msg.textContent = deptRows.length ? "" : "No completed requisitions for this department.";
         render();
       } catch (err) {

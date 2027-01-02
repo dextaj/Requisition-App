@@ -620,8 +620,7 @@ class ReqFields(BaseModel):
     Trip_Date: str = ""; Destination: str = ""; Departure_Time: str = ""
     Cost: str = ""; VP_Signature: str = ""; Principal_Signature: str = ""
     Accounts_Acknowledged: int = 0
-    Send_Kitchen: int = 0; Send_Household: int = 0
-    Send_IT: int = 0; Send_Maintenance: int = 0
+    Send_Departments: str = ""  # ';'-separated departments to fulfil this requisition
     Processed_Refs: str = ""
     Needed_By: str = ""        # date items/services are required by (ISO yyyy-mm-dd)
     Committee: str = ""        # committee name, used when Department = Committee
@@ -650,7 +649,7 @@ _REQ_SET = ("Site=?,Category=?,Maintenance=?,Department=?,Academic=?,Supplier=?,
             "Contractor=?,Material=?,VP_Approval=?,Principal_Comment=?,Maintenance_Unit=?,"
             "Trip_Date=?,Destination=?,Departure_Time=?,Cost=?,VP_Signature=?,"
             "Principal_Signature=?,Accounts_Acknowledged=?,"
-            "Send_Kitchen=?,Send_Household=?,Send_IT=?,Send_Maintenance=?,Processed_Refs=?,"
+            "Send_Departments=?,Processed_Refs=?,"
             "Needed_By=?,Committee=?")
 
 
@@ -660,7 +659,7 @@ def _req_params(f):
             f.Contractor, f.Material, f.VP_Approval, f.Principal_Comment, f.Maintenance_Unit,
             f.Trip_Date, f.Destination, f.Departure_Time, f.Cost, f.VP_Signature,
             f.Principal_Signature, f.Accounts_Acknowledged,
-            f.Send_Kitchen, f.Send_Household, f.Send_IT, f.Send_Maintenance,
+            f.Send_Departments,
             f.Processed_Refs, f.Needed_By, f.Committee)
 
 def _req_log_history(cur, doc, phase, action, action_by, assigned_to="", comments=""):
@@ -823,25 +822,30 @@ def req_history(doc: str, _: int = Depends(current_user_id)):
         return [list(r) for r in cur.fetchall()]
 
 
-_DEPT_SEND = {"kitchen": "Send_Kitchen", "household": "Send_Household",
-              "it": "Send_IT", "maintenance": "Send_Maintenance"}
-_DEPT_PROCESSED = {"kitchen": "Processed_Kitchen", "household": "Processed_Household",
-                   "it": "Processed_IT", "maintenance": "Processed_Maintenance"}
+def _dept_list(value):
+    """Split a ';'-separated department string into a clean list."""
+    return [p.strip() for p in (value or "").split(";") if p.strip()]
 
 
 @app.get("/requisitions/by-department/{dept}")
 def list_by_department(dept: str, _: int = Depends(current_user_id)):
-    send_col = _DEPT_SEND.get(dept.lower())
-    proc_col = _DEPT_PROCESSED.get(dept.lower())
-    if send_col is None:
+    dept = dept.strip()
+    if not dept:
         raise HTTPException(404, "Unknown department.")
+    like = f"%;{dept};%"
     with get_connection() as conn:
         cur = conn.cursor()
+        # Completed requisitions sent to this department that it hasn't yet
+        # marked processed. Names are wrapped in ';' so matches are exact.
         cur.execute(
-            f"SELECT * FROM REQUISITION.REQUISITION_TABLE "
-            f"WHERE {send_col} = 1 AND Phase = 'Completed' AND {proc_col} = 0")
+            "SELECT * FROM REQUISITION.REQUISITION_TABLE "
+            "WHERE Phase = 'Completed' "
+            "AND ';' + ISNULL(Send_Departments, '') + ';' LIKE ? "
+            "AND ';' + ISNULL(Processed_Departments, '') + ';' NOT LIKE ?",
+            (like, like))
         return [list(r) for r in cur.fetchall()]
-        
+
+
 class ProcessReqIn(BaseModel):
     department: str
     doc_numbers: list[str] = []
@@ -849,20 +853,28 @@ class ProcessReqIn(BaseModel):
 
 @app.post("/requisitions/mark-processed")
 def mark_processed(body: ProcessReqIn, _: int = Depends(current_user_id)):
-    proc_col = _DEPT_PROCESSED.get(body.department.lower())
-    if proc_col is None:
-        raise HTTPException(404, "Unknown department.")
-    if not body.doc_numbers:
+    dept = (body.department or "").strip()
+    if not dept or not body.doc_numbers:
         return {"updated": 0}
     with get_connection() as conn:
         cur = conn.cursor()
-        placeholders = ",".join("?" for _ in body.doc_numbers)
-        cur.execute(
-            f"UPDATE REQUISITION.REQUISITION_TABLE SET {proc_col} = 1 "
-            f"WHERE Document_Number IN ({placeholders})",
-            tuple(body.doc_numbers))
+        updated = 0
+        for doc in body.doc_numbers:
+            cur.execute("SELECT ISNULL(Processed_Departments, '') "
+                        "FROM REQUISITION.REQUISITION_TABLE WHERE Document_Number = ?",
+                        (doc,))
+            row = cur.fetchone()
+            if not row:
+                continue
+            done = _dept_list(row[0])
+            if dept not in done:
+                done.append(dept)
+                cur.execute("UPDATE REQUISITION.REQUISITION_TABLE "
+                            "SET Processed_Departments = ? WHERE Document_Number = ?",
+                            (";".join(done), doc))
+                updated += 1
         conn.commit()
-        return {"updated": cur.rowcount}
+        return {"updated": updated}
 
 @app.put("/requisitions/{doc}")
 def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
@@ -887,10 +899,10 @@ def req_save(doc: str, body: SaveReqIn, caller: int = Depends(current_user_id)):
                 "Request_Type, Scope, Contractor, Material, VP_Approval, Principal_Comment, "
                 "Maintenance_Unit, Trip_Date, Destination, Departure_Time, Cost, "
                 "VP_Signature, Principal_Signature, Accounts_Acknowledged, "
-                "Send_Kitchen, Send_Household, Send_IT, Send_Maintenance, Processed_Refs, "
+                "Send_Departments, Processed_Refs, "
                 "Needed_By, Committee, Phase, "
                 "Submit_Date, Assign_To) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, doc, *_req_params(body.fields), "Draft",
                  date.today().isoformat(), name))
             phase, action = "Draft", "Saved"
@@ -1162,6 +1174,8 @@ def build_requisition_pdf(data: dict) -> bytes:
     ]
     if data.get("committee"):
         summary.append(("Committee", data.get("committee")))
+    if data.get("sent_to"):
+        summary.append(("Sent To", str(data.get("sent_to")).replace(";", ", ")))
     if data.get("category") == "Transport":
         summary += [("Date of Trip", data.get("trip_date")),
                     ("Destination", data.get("destination")),
@@ -1368,6 +1382,7 @@ def req_pdf(doc: str, _: int = Depends(current_user_id)):
         "cost":            req.get("Cost"),
         "needed_by":       req.get("Needed_By"),
         "committee":       req.get("Committee"),
+        "sent_to":         req.get("Send_Departments"),
         "phase":           req.get("Phase"),
         "trip_date":       req.get("Trip_Date"),
         "destination":     req.get("Destination"),

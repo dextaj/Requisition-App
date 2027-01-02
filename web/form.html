@@ -95,6 +95,22 @@
     function itemsEditable(phase) {
       return ITEM_EDIT_PHASES.includes(phase || "");
     }
+    // Departments the VP can send a requisition to for fulfilment: the
+    // Department keyword list plus these extras, deduped and sorted.
+    const SEND_DEPT_EXTRAS = ["Music", "Library", "Accounts",
+      "Assessment & Intervention", "Nurse", "Security",
+      "Deans and Wardens", "Research & Development"];
+    function sendDeptOptions() {
+      const set = new Set([...(lists.department || []), ...SEND_DEPT_EXTRAS]);
+      return [...set].map(s => String(s).trim()).filter(Boolean)
+                     .sort((a, b) => a.localeCompare(b));
+    }
+    function onSendDeptChange() {
+      const el = document.getElementById("Send_Departments");
+      if (!el) return;
+      loaded.Send_Departments =
+        Array.from(el.selectedOptions).map(o => o.value).join(";");
+    }
     function getPhases(category, viaMaintenance) {
       if (category === "Transport") return PHASES_TRANSPORT;
       return viaMaintenance ? PHASES_MAINTENANCE : PHASES_STANDARD;
@@ -166,7 +182,7 @@
             Purpose: "", Requesting: "", HOD_Comment: "", VP_Comment: "",
             Principal_Comment: "", VP_Signature: "", Principal_Signature: "",
             Accounts_Acknowledged: 0, Maintenance_Unit: 0,
-            Send_Kitchen: 0, Send_Household: 0, Send_IT: 0, Send_Maintenance: 0,
+            Send_Departments: "",
             Processed_Refs: ""
           };
           loadedItems = [];
@@ -231,8 +247,7 @@
         case "Accounts_Acknowledged":
           return E(phase === "Accounts", phase === "Accounts" || phase === "Completed");
 
-        case "Send_Kitchen": case "Send_Household":
-        case "Send_IT": case "Send_Maintenance": {
+        case "Send_Departments": {
           // Show at VP Review and all later phases; editable only at VP Review
           const beforeVP = ["", "Draft", "HOD Review"].includes(phase);
           return E(phase === "VP Review", !beforeVP);
@@ -309,7 +324,25 @@
                   <input type="checkbox" id="${name}" ${checked} ${dis}
                          style="width:auto;margin:0"> ${label}</label>`;
       }
-      
+      function renderSendDepartments(ph) {
+        const rule = fieldRule("Send_Departments", ph);
+        if (!rule.show) return "";
+        const dis = rule.editable ? "" : "disabled";
+        const selected = new Set(String(loaded.Send_Departments || "")
+          .split(";").map(s => s.trim()).filter(Boolean));
+        const opts = sendDeptOptions().map(d =>
+          `<option value="${esc(d)}" ${selected.has(d) ? "selected" : ""}>${esc(d)}</option>`
+        ).join("");
+        return `<div class="field full" id="deptSendWrap">
+            <label>Send to Department(s)</label>
+            <select id="Send_Departments" multiple size="8" ${dis}
+                    onchange="onSendDeptChange()"
+                    style="width:100%;min-height:160px;padding:6px">${opts}</select>
+            <div style="font-size:12px;color:#78716C;margin-top:4px">
+              Hold Ctrl (Cmd on Mac) to select more than one.</div>
+          </div>`;
+      }
+
       document.getElementById("content").innerHTML = `
         <div class="card">
           ${renderTracker()}
@@ -337,16 +370,7 @@
             ${fld("Principal_Comment", "Principal Comments", "textarea")}
             ${fld("VP_Signature", "VP Signature", "input")}
             ${fld("Principal_Signature", "Principal Signature", "input")}
-            ${["Send_Kitchen","Send_Household","Send_IT","Send_Maintenance"].some(n => fieldRule(n, phase).show) ? `
-            <div class="field full" id="deptSendWrap">
-              <label>Send to Department(s)</label>
-              <div style="display:flex;gap:18px;flex-wrap:wrap;padding:6px 0">
-                ${chk("Send_Kitchen","Kitchen")}
-                ${chk("Send_Household","Household")}
-                ${chk("Send_IT","IT")}
-                ${chk("Send_Maintenance","Maintenance")}
-              </div>
-            </div>` : ""}
+            ${renderSendDepartments(phase)}
             <div class="field full">
               ${chk("Maintenance_Unit", "Route through Maintenance Unit")}
             </div>
@@ -440,8 +464,8 @@
     const EDITABLE = ["Created_By","Site","Category","Department","Supplier","Cost","Needed_By",
                       "Purpose","Requesting","HOD_Comment","VP_Comment","Principal_Comment",
                       "VP_Signature","Principal_Signature",
-                      "Accounts_Acknowledged", "Send_Kitchen","Send_Household","Send_IT",
-                      "Send_Maintenance", "Maintenance","Academic","Committee","Trip_Date","Destination","Departure_Time",];
+                      "Accounts_Acknowledged",
+                      "Maintenance","Academic","Committee","Trip_Date","Destination","Departure_Time",];
   
     function renderItemRows() {
       const isFarm = (loaded.Site === "Farm");
@@ -750,8 +774,7 @@
         if (btnMsg) { btnMsg.className = "msg error"; btnMsg.textContent = "PDF error: " + err.message; }
       }
     }
-    const INT_FIELDS = ["Maintenance_Unit","Accounts_Acknowledged",
-                        "Send_Kitchen","Send_Household","Send_IT","Send_Maintenance"];
+    const INT_FIELDS = ["Maintenance_Unit","Accounts_Acknowledged"];
     function gatherFields() {
       const fields = {};
       for (const [k, v] of Object.entries(loaded)) {
@@ -924,8 +947,7 @@
       msg.style.color = "#78716C"; msg.textContent = "Submitting...";
 
       // Round-trip fields (same as save) so nothing is lost
-      const INT_FIELDS = ["Maintenance_Unit","Accounts_Acknowledged",
-                          "Send_Kitchen","Send_Household","Send_IT","Send_Maintenance"];
+      const INT_FIELDS = ["Maintenance_Unit","Accounts_Acknowledged"];
       const fields = {};
       for (const [k, v] of Object.entries(loaded)) {
         if (INT_FIELDS.includes(k)) {
