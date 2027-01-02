@@ -867,13 +867,15 @@ def create_child(doc: str, body: CreateChildIn, caller: int = Depends(current_us
     with get_connection() as conn:
         cur = conn.cursor()
         name = _caller_name(cur, caller)
-        cur.execute("SELECT Document_Number FROM REQUISITION.REQUISITION_TABLE "
+        cur.execute("SELECT Category FROM REQUISITION.REQUISITION_TABLE "
                     "WHERE Document_Number = ?", (doc,))
-        if not cur.fetchone():
+        prow = cur.fetchone()
+        if not prow:
             raise HTTPException(404, "Parent requisition not found.")
-        # Children use the default 'OFFS-' prefix; category is chosen later on
-        # the form, and an existing doc number is never regenerated there.
-        prefix = "OFFS-"
+        # The child inherits the parent's category (and so its doc-number
+        # prefix). An existing doc number is never regenerated on the form.
+        category = prow[0] or ""
+        prefix = DOC_PREFIXES.get(category, "OFFS-")
         cur.execute("SELECT MAX(Document_Number) FROM REQUISITION.REQUISITION_TABLE "
                     "WHERE Document_Number LIKE ?", (f"%{prefix}%",))
         row = cur.fetchone()
@@ -882,7 +884,8 @@ def create_child(doc: str, body: CreateChildIn, caller: int = Depends(current_us
             nums = re.findall(r"\d+", row[0])
             counter = int(nums[-1]) if nums else 0
         new_doc = f"{prefix}{counter + 1:05d}"
-        child = ReqFields(Department=dept)   # blank except the default department
+        # Blank except the inherited category and the default department.
+        child = ReqFields(Department=dept, Category=category)
         cur.execute(
             "INSERT INTO REQUISITION.REQUISITION_TABLE "
             "(Created_By, Document_Number, Site, Category, Maintenance, Department, "
